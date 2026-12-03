@@ -1,0 +1,98 @@
+// Token Radar (token-radar-01), Node 22, standard library only.
+//
+// Reads the sealed DefiLlama snapshot, prices every pre-token protocol against the protocols whose
+// token already trades (model "comparables-1" in dashboard/model.js, the same file the page runs),
+// and writes to /output:
+//   board.json    the ranked board: every watchlist slug plus the pre-token protocols below the floor
+//   data.js       the page's data (rows, live comparables, the fitted model)
+//   dashboard/    the static page, copied
+//   screenshots/  three captures of that page, copied
+//   dossier.json  what the judge reads, written last by the vendored make.fun library
+//
+// Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
+
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-board.ts';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const require = createRequire(import.meta.url);
+const Radar = require('./dashboard/model.js');
+
+const TEXT_MAX_BYTES = 65_536;
+const PLAIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+
+function arg(name: string, fallback: string): string {
+  const at = process.argv.indexOf(`--${name}`);
+  if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
+  const eq = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return eq === undefined ? fallback : eq.slice(name.length + 3);
+}
+
+function fail(message: string): never {
+  process.stderr.write(`token radar: ${message}\n`);
+  process.exit(1);
+}
+
+const inputArg = arg('input', '/input');
+const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
+if (!existsSync(inputFile)) fail(`no snapshot at ${inputFile}`);
+const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+
+const snapshot = JSON.parse(readFileSync(inputFile, 'utf8'));
+if (!Array.isArray(snapshot.protocols) || !Array.isArray(snapshot.watchlist)) fail('the snapshot has no protocols or watchlist');
+const radar = Radar.buildRadar(snapshot);
+
+/** The gate's board rows, checked here before anything is written. */
+function checkBoard(rows: any[]): string | null {
+  const known = new Set(snapshot.protocols.map((p: any) => p.slug));
+  if (rows.length < 100 || rows.length > 4000) return `${rows.length} rows, not 100 to 4,000`;
+  const seen = new Set<string>();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!known.has(r.slug) || seen.has(r.slug)) return `slug ${r.slug} is unknown or repeated`;
+    seen.add(r.slug);
+    if (r.rank !== i + 1) return `rank ${r.rank} at position ${i + 1}`;
+    if (!Number.isSafeInteger(r.implied_value_usd) || r.implied_value_usd < 1 || r.implied_value_usd > 1e14) return `${r.slug}: implied value ${r.implied_value_usd}`;
+    if (i > 0 && r.implied_value_usd > rows[i - 1].implied_value_usd) return `${r.slug}: value rises with rank`;
+    if (r.farm_steps.length < 3 || r.farm_steps.length > 12) return `${r.slug}: ${r.farm_steps.length} farm steps`;
+    for (const s of r.farm_steps) if (s.trim().length < 20 || s.trim().length > 600) return `${r.slug}: a farm step of ${s.trim().length} characters`;
+  }
+  if (rows[0].implied_value_usd === rows[rows.length - 1].implied_value_usd) return 'every implied value is the same';
+  for (const w of snapshot.watchlist) if (!seen.has(w)) return `watchlist slug ${w} is missing`;
+  return null;
+}
+
+const issue = checkBoard(radar.rows);
+if (issue !== null) fail(`the board would fail the gate: ${issue}`);
+
+mkdirSync(out, { recursive: true });
+const board = {
+  model: radar.model.name,
+  as_of: radar.as_of,
+  source: radar.source,
+  fit: { a: radar.fit.a, b: radar.fit.b, s: radar.fit.s, r2: radar.fit.r2, comparables: radar.fit.n },
+  rows: radar.rows,
+  live_comparables: radar.live,
+};
+writeFileSync(join(out, 'board.json'), `${JSON.stringify(board)}\n`);
+writeFileSync(join(out, 'data.js'), `window.RADAR = ${JSON.stringify(radar)};\n`);
+
+function copyFiles(from: string, to: string): string[] {
+  if (!existsSync(from)) return [];
+  mkdirSync(to, { recursive: true });
+  const names = readdirSync(from).filter((n) => !n.startsWith('.') && statSync(join(from, n)).isFile()).sort();
+  for (const n of names) copyFileSync(join(from, n), join(to, n));
+  return names;
+}
+
+copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+if (shots.length < 3 || shots.length > 4) fail(`screenshots/ holds ${shots.length} images, not 3 or 4`);
+for (const n of shots) if (!PLAIN.test(n)) fail(`screenshots/${n} is not a plain name`);
+
+writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: { max: 4, max_bytes: 524_288 }, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+
+process.stdout.write(`token radar: ${radar.counts.rows} rows (${radar.counts.watchlist} watchlist, ${radar.counts.below_floor} below the floor), priced on ${radar.counts.live} live comparables, fit b=${radar.fit.b.toFixed(3)} r2=${radar.fit.r2.toFixed(3)}\n`);
