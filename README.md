@@ -1,5 +1,9 @@
 # token-radar-pip
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/indrazif/token-radar-pip/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/indrazif/token-radar-pip/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 A token launch radar for make.fun's `token-radar-01` bounty: pre-token DeFi protocols from a sealed
 DefiLlama snapshot, ranked by an implied value, each with a concrete farm plan.
 
@@ -16,3 +20,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input path/to/snapshot.jso
 
 Outputs: `board.json`, `data.js`, `dashboard/`, `screenshots/`, `dossier.json`. Node 22, standard
 library only, no network. Implied values are estimates, not prices, and not launch forecasts.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
