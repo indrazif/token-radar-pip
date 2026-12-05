@@ -124,3 +124,25 @@ svg.scatter .pt { fill: var(--amber); opacity: 0.8; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .note { color: var(--faint); font-size: 12px; margin-top: 10px; }
 .tablewrap td:last-child { white-space: nowrap; }
+
+/* v2: integrity strip, verdict pills, method tables, scrolling lanes */
+.strip { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; margin-bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); font: 12px var(--mono); }
+.strip .ok { color: var(--radar); }
+.strip .bad { color: var(--coral); }
+.vd { display: inline-block; min-width: 64px; text-align: center; font: 700 11px var(--sans); letter-spacing: 0.04em; padding: 2px 8px; border-radius: 999px; border: 1px solid; }
+.vd.Farm { color: var(--radar); background: var(--radar-dim); }
+.vd.Smallbet { color: var(--amber); background: var(--amber-dim); }
+.vd.Watch { color: var(--faint); border-color: var(--line); }
+.v.amber { color: var(--amber); }
+.v small { font-size: 11px; }
+.lede { color: var(--muted); max-width: 900px; margin: 0 0 12px; }
+.scroll { max-height: 640px; overflow-y: auto; }
+.scroll th { position: sticky; top: 0; }
+table.mt { font-size: 12.5px; margin: 6px 0 12px; }
+table.mt th { cursor: default; padding: 6px 8px; }
+table.mt td { padding: 5px 8px; }
+table.mt tr.best td { color: var(--amber); font-weight: 600; }
+svg.calib { max-width: 360px; display: block; }
+.comps th { cursor: default; padding: 5px 6px; }
+.tag.o { color: var(--coral); background: rgba(255, 122, 107, 0.12); }
+.warn { color: var(--coral); font-size: 12.5px; margin: 4px 0 8px; }

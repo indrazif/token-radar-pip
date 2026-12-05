@@ -1,12 +1,13 @@
-// Token Radar (token-radar-01), Node 22, standard library only.
+// Token Radar (token-radar-01), Node 22+, standard library only.
 //
 // Reads the sealed DefiLlama snapshot, prices every pre-token protocol against the protocols whose
-// token already trades (model "comparables-1" in dashboard/model.js, the same file the page runs),
+// token already trades (model "comparables-2" in dashboard/model.js, the same file the page runs),
 // and writes to /output:
-//   board.json    the ranked board: every watchlist slug plus the pre-token protocols below the floor
-//   data.js       the page's data (rows, live comparables, the fitted model)
+//   board.json    the ranked board: every watchlist slug plus the pre-token protocols below the floor,
+//                 each with implied value, held-out band, peer token rate, verdict and costed farm steps
+//   data.js       the page's data (rows, trading tokens, set-aside list, both fitted models and tests)
 //   dashboard/    the static page, copied
-//   screenshots/  three captures of that page, copied
+//   screenshots/  four captures of that page, copied
 //   dossier.json  what the judge reads, written last by the vendored make.fun library
 //
 // Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -69,13 +70,22 @@ const issue = checkBoard(radar.rows);
 if (issue !== null) fail(`the board would fail the gate: ${issue}`);
 
 mkdirSync(out, { recursive: true });
+const v = radar.value;
 const board = {
   model: radar.model.name,
   as_of: radar.as_of,
   source: radar.source,
-  fit: { a: radar.fit.a, b: radar.fit.b, s: radar.fit.s, r2: radar.fit.r2, comparables: radar.fit.n },
-  rows: radar.rows,
-  live_comparables: radar.live,
+  value_fit: { terms: ['ln_tvl7', ...v.terms, 'category'], k: v.k, w: v.w, comparables: v.n, heldout: v.heldout, band_ln: v.band },
+  odds_fit: { terms: radar.odds.terms, w: radar.odds.w, n: radar.odds.n, heldout: radar.odds.heldout },
+  counts: radar.counts,
+  rows: radar.rows.map((r: any) => ({
+    rank: r.rank, slug: r.slug, name: r.name, category: r.category, lane: r.lane, token_status: r.token_status,
+    tvl_usd: r.tvl_usd, change_7d: r.change_7d, days_without_token: r.model.age_days,
+    implied_value_usd: r.implied_value_usd, p25_usd: r.model.p25_usd, p75_usd: r.model.p75_usd,
+    token_odds: r.token_odds, expected_value_usd: r.expected_value_usd,
+    verdict: r.plan.verdict, net_apr: r.plan.net_apr, position_usd: r.plan.deposit_usd, gas_usd: r.plan.gas_total_usd, chain: r.plan.chain,
+    farm_steps: r.farm_steps,
+  })),
 };
 writeFileSync(join(out, 'board.json'), `${JSON.stringify(board)}\n`);
 writeFileSync(join(out, 'data.js'), `window.RADAR = ${JSON.stringify(radar)};\n`);
@@ -89,10 +99,19 @@ function copyFiles(from: string, to: string): string[] {
 }
 
 copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
-const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+// The four captures of this page, by name, so a stray older image in screenshots/ never reaches the dossier.
+const SHOTS = ['1-board.png', '2-detail.png', '3-filtered.png', '4-method.png'];
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+for (const n of SHOTS) {
+  if (!existsSync(join(here, 'screenshots', n))) fail(`screenshots/${n} is missing`);
+  copyFileSync(join(here, 'screenshots', n), join(out, 'screenshots', n));
+}
+const shots = readdirSync(join(out, 'screenshots')).sort();
 if (shots.length < 3 || shots.length > 4) fail(`screenshots/ holds ${shots.length} images, not 3 or 4`);
 for (const n of shots) if (!PLAIN.test(n)) fail(`screenshots/${n} is not a plain name`);
 
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: { max: 4, max_bytes: 524_288 }, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
-process.stdout.write(`token radar: ${radar.counts.rows} rows (${radar.counts.watchlist} watchlist, ${radar.counts.below_floor} below the floor), priced on ${radar.counts.live} live comparables, fit b=${radar.fit.b.toFixed(3)} r2=${radar.fit.r2.toFixed(3)}\n`);
+process.stdout.write(`token radar: ${radar.counts.rows} rows (${radar.counts.watchlist} watchlist, ${radar.counts.below_floor} below the floor), ` +
+  `value fit on ${v.n} comparables held-out r2=${v.heldout.model.r2.toFixed(3)} (starter ${v.heldout.starter.r2.toFixed(3)}), ` +
+  `token-rate Brier ${radar.odds.heldout.brier.toFixed(4)} vs base ${radar.odds.heldout.brier_base.toFixed(4)}, ${radar.counts.farm} farm verdicts\n`);
