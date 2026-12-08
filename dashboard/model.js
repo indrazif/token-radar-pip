@@ -1,7 +1,9 @@
-/* Token Radar v4 model "evidence-4". The same file runs in the build (main.ts) and in the page (recheck).
+/* Token Radar v5 model "evidence-5". The same file runs in the build (main.ts) and in the page (recheck).
    It reads only the snapshot's own figures: no protocol names, no network, every random draw seeded.
    v4: flat-multiple baseline, size curve must earn its place like every other term, odds terms tested
-   one by one too, liquid (re)staking set aside, deposits earn a stated yield before the T-bill carry. */
+   one by one too, liquid (re)staking set aside, deposits earn a stated yield before the T-bill carry.
+   v5: farm plans name the protocol, its chain and its own exit level; break-even deposit, drop share and
+   launch value are solved from the same cost function; build returns the fitted models for what-if. */
 (function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(); else root.Radar = make(); })(this, function () {
 'use strict';
 const SEED = 20261214, BOOT = 200, K_CAT = 4, MIN_GAIN = 0.01, TBILL = 0.043, HURDLE = 25;
@@ -9,8 +11,7 @@ const GAS = { Solana: 0.25, Sui: 0.2, Aptos: 0.2, Polygon: 0.3, Sonic: 0.3, Hype
 const GAS_OTHER = 0.6;
 const NO_FARM = /^(CEX|Bridge|Canonical Bridge|Cross Chain Bridge)$/;
 const LST = /^(Liquid Staking|Liquid Restaking|Restaked BTC)$/;
-// stated assumption: what a parked deposit earns inside each kind of product (stable vaults and lending pay
-// close to the T-bill; LP and chain deposits are assumed to earn nothing net of fees and price risk)
+// stated assumption: what a parked deposit earns in each kind of product (LP and chain deposits: nothing net)
 const YIELD = { vault: 0.04, lend: 0.035, stake: 0.03, trade: 0, chain: 0 };
 const DEFAULTS = { cap: 10000, share: 0.075, days: 84 };
 const TERMS = [
@@ -214,30 +215,34 @@ function farmPlan(r, o) {
   const opts = (r.chains.length ? r.chains : ['Ethereum']).map((c) => [c, c in GAS ? GAS[c] : GAS_OTHER]).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
   const chain = opts[0][0], gas = opts[0][1], fam = family(r.cat), weeks = Math.max(1, Math.round(o.days / 7));
   const wk = fam === 'trade' ? { tx: weeks, fee: weeks * 0.6, min: 5 } : fam === 'lend' ? { tx: Math.ceil(weeks / 4), fee: 0, min: 4 } : { tx: 0, fee: 0, min: 2 };
-  const act = {
-    vault: ['Deposit ' + usd(o.cap) + ' USDC into its largest stable vault (approve + deposit, 2 tx).', 2, 10],
-    lend: ['Supply ' + usd(o.cap * 0.7) + ' and borrow 30% of it back into the same market, a points-earning loop at a safe 30% LTV (3 tx).', 3, 15],
-    trade: ['Add ' + usd(o.cap) + ' as two-sided liquidity in its deepest pool, or keep it as margin (2 tx).', 2, 12],
-    stake: ['Stake ' + usd(o.cap) + ' through its own app and keep the receipt token in the same wallet (2 tx).', 2, 10],
-    chain: ['Bridge ' + usd(o.cap) + ' in through the official bridge and use one native app on it (3 tx).', 3, 20],
+  const n = r.name, act = {
+    vault: ['Deposit ' + usd(o.cap) + ' USDC into ' + n + '\u2019s largest stable vault on ' + chain + ' (approve + deposit, 2 tx).', 2, 10],
+    lend: ['Supply ' + usd(o.cap * 0.7) + ' on ' + n + ' and borrow 30% of it back into the same market, a points loop at a safe 30% LTV (3 tx).', 3, 15],
+    trade: ['Add ' + usd(o.cap) + ' as two-sided liquidity in ' + n + '\u2019s deepest pool on ' + chain + ', or keep it there as margin (2 tx).', 2, 12],
+    stake: ['Stake ' + usd(o.cap) + ' through ' + n + '\u2019s own app and keep the receipt in the same wallet (2 tx).', 2, 10],
+    chain: ['Bridge ' + usd(o.cap) + ' to ' + n + ' through its official bridge and use one native app there (3 tx).', 3, 20],
   }[fam];
-  const weekly = { vault: 'Hold. Check the points page once a week (' + weeks + ' checks, no tx).', lend: 'Re-check health factor monthly and top up if it falls under 1.6 (' + wk.tx + ' tx).', trade: 'One $200 trade a week to stay active (' + weeks + ' tx, ~0.3% fee each).', stake: 'Hold. Confirm points accrue weekly (' + weeks + ' checks, no tx).', chain: 'Use the chain weekly with one small native action (' + weeks + ' checks).' }[fam];
-  const share = r.tvl > 0 ? o.cap / (r.tvl + o.cap) : 0, yld = YIELD[fam];
-  const drop = r.implied * o.share * share, txs = 1 + act[1] + wk.tx + 2;
-  const gasCost = txs * gas + wk.fee, carry = o.cap * Math.max(0, TBILL - yld) * (o.days / 365), cost = gasCost + carry + 1;
-  const net = drop - cost, minutes = 10 + 5 + act[2] + weeks * wk.min + 5 + 10, nph = net / (minutes / 60);
+  const weekly = { vault: 'Hold the ' + n + ' position; once a week open its points page and log the balance (' + weeks + ' checks, no tx).', lend: 'Once a month re-check the ' + n + ' health factor and top up if it falls under 1.6 (' + wk.tx + ' tx).', trade: 'One $200 trade a week on ' + n + ' so the wallet stays active (' + weeks + ' tx, ~0.3% fee each).', stake: 'Hold the ' + n + ' receipt; once a week confirm points accrue (' + weeks + ' checks, no tx).', chain: 'Once a week one small native action on ' + n + ' (' + weeks + ' checks).' }[fam];
+  const yld = YIELD[fam], rate = Math.max(0, TBILL - yld) * (o.days / 365), txs = 1 + act[1] + wk.tx + 2, gasCost = txs * gas + wk.fee;
+  const minutes = 10 + 5 + act[2] + weeks * wk.min + 5 + 10;
+  // everything below is a function of the deposit c, so the break-even deposits are solved, not guessed
+  const dropAt = (c) => r.implied * o.share * (r.tvl > 0 ? c / (r.tvl + c) : 0), netAt = (c) => dropAt(c) - gasCost - c * rate - 1;
+  const drop = dropAt(o.cap), carry = o.cap * rate, cost = gasCost + carry + 1, net = drop - cost, nph = net / (minutes / 60);
   const verdict = net > 0 && nph >= HURDLE ? 'Farm' : net > 0 ? 'Thin' : 'Skip';
+  const first = (ok) => { for (let c = 100; c <= 1e6; c *= 1.05) if (ok(netAt(c))) return Math.round(c); return null; };
+  const be = { dep: first((v) => v > 0), farm: first((v) => v / (minutes / 60) >= HURDLE), share: drop > 0 ? (o.share * cost) / drop : null, vil: r.odds > 0 && drop > 0 ? (r.vil * cost) / drop : null };
+  const exitTvl = r.tvl * (1 - Math.max(0.2, Math.min(0.5, 2 * Math.abs(r.chg || 0.1))));
   const steps = [
-    ['Fresh wallet on ' + chain + ' (cheapest of its ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + ' at ~' + usd(gas) + '/tx); fund ' + usd(o.cap) + ' USDC by exchange withdrawal.', 1 + gas, 10],
-    ['Open the official app, confirm a points or rewards page. The snapshot records no token for it; verify on its own site before depositing.', 0, 5],
-    [act[0], act[1] * gas, act[2]],
-    [weekly, wk.tx * gas + wk.fee, weeks * wk.min],
-    ['Exit if TVL falls 30% below ' + usd(r.tvl) + ', if 7-day change is under -20% two weeks running, or a token launches with no drop to depositors (1 tx).', gas, 5],
-    ['At launch claim only from the bookmarked official site (1 tx). Expected drop ' + usd(drop) + ' vs ' + usd(cost) + ' all-in cost incl. ' + usd(carry) + ' carry (T-bill ' + (TBILL * 100).toFixed(1) + '% minus the ' + (yld * 100).toFixed(1) + '% the deposit earns): net ' + usd(net) + ', ' + verdict + '.', gas, 10],
-  ].map(([t, c, m]) => ({ t, cost: c, min: m }));
-  return { chain, gas, fam, txs, drop, gasCost, carry, yld, cost, net, minutes, nph, verdict, steps, o };
+    ['Day 1', 'New wallet on ' + chain + ', the cheapest of ' + n + '\u2019s ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + ' (~' + usd(gas) + '/tx); fund ' + usd(o.cap) + ' USDC by exchange withdrawal.', 1 + gas, 10, 1],
+    ['Day 1', 'Reach ' + n + ' from its DefiLlama page (slug ' + r.slug + '), bookmark it, find its points or rewards page. The snapshot records no token; check its own site says the same.', 0, 5, 0],
+    ['Day 1', act[0], act[1] * gas, act[2], act[1]],
+    ['Weekly \u00d7' + weeks, weekly, wk.tx * gas + wk.fee, weeks * wk.min, wk.tx],
+    ['Any week', 'Exit trigger: withdraw if ' + n + ' TVL falls under ' + usd(exitTvl) + ' (today ' + usd(r.tvl) + ', 7d ' + (r.chg == null ? 'n/a' : (r.chg * 100).toFixed(1) + '%') + '), or a token launches with no drop to depositors (1 tx).', gas, 5, 1],
+    ['Week ' + weeks, 'Withdraw and claim only from the bookmark (1 tx). Expected drop ' + usd(drop) + ' vs ' + usd(cost) + ' all-in (gas ' + usd(gasCost) + ', carry ' + usd(carry) + ' = T-bill ' + (TBILL * 100).toFixed(1) + '% minus the ' + (yld * 100).toFixed(1) + '% it earns, $1 on-ramp): net ' + usd(net) + ', ' + verdict + '.', gas, 10, 1],
+  ].map(([w, t, c, m, x]) => ({ w, t, cost: c, min: m, tx: x }));
+  return { chain, gas, fam, txs, drop, gasCost, carry, yld, cost, net, minutes, nph, verdict, steps, be, exitTvl, o };
 }
-const stepText = (s) => s.t + ' Cost ~' + usd(s.cost) + ', time ~' + s.min + ' min.';
+const stepText = (s) => s.w + ': ' + s.t + ' Cost ~' + usd(s.cost) + ', hands-on ~' + s.min + ' min, ' + s.tx + ' tx.';
 
 // ---- the board ----
 function build(snap, opt) {
@@ -268,7 +273,7 @@ function build(snap, opt) {
   const ev = { terms: sel.terms, table: sel.table, beta: m.beta, ce: m.ce, loo: sel.loo, wf: sel.wf, flat: sel.table[0], nComps: comps.length, oddsTerms: os.terms, oddsTable: os.table };
   if (boot) { ev.cov = walkForward(comps, sel.terms).cov; ev.odds = checkOdds(U, os.terms); ev.oddsBeta = om.beta; ev.nPeers = U.length; }
   const lanes = {}; for (const f of F) lanes[f.lane] = (lanes[f.lane] || 0) + 1;
-  return { asOf: snap.as_of, floor: snap.floor_usd, rows, F, ev, lanes, watch: rows.filter((r) => r.watch).length, nWatch: snap.watchlist.length };
+  return { asOf: snap.as_of, floor: snap.floor_usd, rows, F, ev, lanes, m, om, watch: rows.filter((r) => r.watch).length, nWatch: snap.watchlist.length };
 }
 // the seal: FNV-1a over "slug:value|" for every row in rank order, plus the implied total
 function seal(rows) {
