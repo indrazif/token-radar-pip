@@ -1,10 +1,16 @@
-# Token Radar v4: pre-token protocols ranked by tested launch value, with costed farm verdicts
+# Token Radar v5: pre-token protocols ranked by tested launch value, with dated, costed farm plans
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/indrazif/token-radar-pip/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/indrazif/token-radar-pip/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 A program plus the dashboard it writes. It reads the sealed snapshot, accounts for every protocol in it, and ranks the ones with no token recorded by **implied value = value-if-launched × token odds**, each with a costed farm plan and a Farm / Thin / Skip verdict.
+
+## What v5 adds
+- **Every plan is that protocol's plan.** Each step names the protocol, its cheapest chain, the amount, when it happens (Day 1, Weekly ×12, Any week, Week 12), its cost, hands-on minutes and tx count. The exit level is the protocol's own TVL less twice its last weekly move (20–50%).
+- **Solved break-evens.** From the same cost function: the deposit at which the plan first pays, the deposit at which it clears $25 per hands-on hour, the break-even drop share and the launch value needed. The board shows "pays from" on every row; `board.json` carries `farm_breakeven_deposit_usd` and `farm_exit_tvl_usd`.
+- **Detail that shows its working.** The figure built step by step (TVL → size curve → token odds → implied, with the evidence per step), the five nearest priced peers each priced held-out (refit without it) with the miss, and a what-if table (TVL halves/doubles, 7-day change ±20 pts, one more year with no token) run through the fitted models.
+- **Compare** sets ticked rows side by side on the same deposit and drop share, break-evens and plan included.
 
 ## What v4 does
 - **Ledger of all 758 protocols, 191 ranked.** Each protocol lands in one lane with a stated reason. The lanes are: ranked (no token recorded, standalone), priced comparable, priced but kept out of the fit (venue/bridge), or set aside. Set-aside reasons are a token recorded without a price, exchange/bridge, liquid (re)staking of a traded token, versioned deployment, wrapped/staked product, or product line of a token-trading protocol. The ranked set is all 40 watchlist slugs, 18 off-list protocols above the floor and 133 early ones below it. The largest never-ranked giants are named on the cover.

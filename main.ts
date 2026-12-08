@@ -1,7 +1,7 @@
-// Token Radar v4: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
+// Token Radar v5: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
 // checks its own board, then writes board.json, data.js, the dashboard, the screenshots and dossier.json.
-// v4 also seals the board: an FNV-1a fingerprint of every slug:value pair plus the implied total, which the
-// page recomputes from the raw snapshot and prints next to these numbers.
+// The board is sealed: an FNV-1a fingerprint of every slug:value pair plus the implied total, which the
+// page recomputes from the raw snapshot and prints next to these numbers. v5 farm steps carry when/tx.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -23,6 +23,7 @@ const rows = radar.rows.map((r) => ({
   value_if_launched_usd: Math.round(r.vil), token_odds: r2(r.odds),
   implied_p10_usd: Math.round(r.band[0]), implied_p90_usd: Math.round(r.band[3]), rank_range: r.rr,
   farm_verdict: r.plan.verdict, farm_net_usd: r2(r.plan.net), farm_net_per_hour_usd: r2(r.plan.nph), farm_chain: r.plan.chain,
+  farm_breakeven_deposit_usd: r.plan.be.dep, farm_exit_tvl_usd: Math.round(r.plan.exitTvl),
 }));
 
 // self-check: the seven gate rows we can see from here
@@ -49,7 +50,7 @@ const page = {
   input: { as_of: snap.as_of, floor_usd: snap.floor_usd, watchlist: snap.watchlist, protocols: snap.protocols },
 };
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-4', seal, rows }) + '\n');
+writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-5', seal, rows }) + '\n');
 writeFileSync(join(out, 'data.js'), 'window.RADAR = ' + JSON.stringify(page) + ';\n');
 for (const dir of ['dashboard', 'screenshots']) {
   const src = join(here, dir), dst = join(out, dir);
