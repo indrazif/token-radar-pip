@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols ranked by implied launch value</title>
+<title>Token Radar v4: pre-token protocols ranked by tested launch value, with costed farm verdicts</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top">
   <div class="brand"><b>Token Radar</b><span id="sub"></span></div>
-  <nav id="tabs"><a data-tab="board">Board</a><a data-tab="ledger">Ledger</a><a data-tab="model">Model &amp; validation</a></nav>
+  <div class="meta" id="meta"></div>
 </header>
-<section id="controls" class="controls"></section>
+<nav id="tabs" role="tablist"><a data-tab="board" role="tab" tabindex="0">Board</a><a data-tab="ledger" role="tab" tabindex="0">Ledger &middot; all protocols</a><a data-tab="model" role="tab" tabindex="0">Model &amp; validation</a></nav>
+<section id="controls" class="controls" aria-label="Filters and farm plan"></section>
 <main id="main"></main>
-<aside id="drawer" class="drawer" hidden></aside>
+<aside id="drawer" class="drawer" hidden aria-label="Protocol detail"></aside>
 <script src="model.js"></script>
 <script src="../data.js"></script>
 <script src="app.js"></script>
