@@ -3,22 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols priced against the tokens that trade</title>
+<title>Token Radar: pre-token protocols ranked by implied launch value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to the board</a>
 <header class="top">
-  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><path d="M12 12 L20 6"/><circle class="blip" cx="16.5" cy="8.6" r="1.6"/></svg><span>Token Radar</span></div>
-  <div class="meta" id="meta"></div>
+  <div class="brand"><b>Token Radar</b><span id="sub"></span></div>
+  <nav id="tabs"><a data-tab="board">Board</a><a data-tab="ledger">Ledger</a><a data-tab="model">Model &amp; validation</a></nav>
 </header>
-<main id="main" tabindex="-1">
-  <section class="hero" id="hero"></section>
-  <nav class="tabs" id="tabs" role="tablist"></nav>
-  <section id="view"></section>
-</main>
-<aside class="drawer" id="drawer" aria-hidden="true"></aside>
-<div class="scrim" id="scrim"></div>
+<section id="controls" class="controls"></section>
+<main id="main"></main>
+<aside id="drawer" class="drawer" hidden></aside>
 <script src="model.js"></script>
 <script src="../data.js"></script>
 <script src="app.js"></script>

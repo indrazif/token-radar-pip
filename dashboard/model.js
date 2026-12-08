@@ -1,285 +1,228 @@
-/* Token Radar model "comparables-2". One plain-JS file, run by the build (main.ts requires it) and
- * by the page (index.html loads it), so the page recomputes every row and shows it matches board.json.
- *
- * Two questions, two fitted models, both tested on protocols they were not fitted on:
- *   fitValue  what the market pays for a protocol like this one. Comparables are the snapshot's own
- *             trading tokens. ln mcap = a + b ln TVL7 + any candidate term that earns its place in
- *             leave-one-out error, then a category effect shrunk toward zero (k picked held-out).
- *             TVL7 is TVL carried one more week at its own 7-day pace (the record, kept as it is).
- *   fitOdds   how usual a token is for protocols like it: a logistic fit of "records a token" on TVL,
- *             days listed with no token, 7-day growth and chain count, with a shrunk category effect.
- *             Scored by 5-fold Brier against the base rate.
- *   valueOf   implied value = exp(fitted ln mcap); its band is the held-out error band of the fit.
- *   farmPlan  steps on the cheapest main chain, each with cost and time, and a verdict that weighs
- *             expected drop (odds x airdrop share x implied value, pro rata TVL) against the gas.
- * Nothing is keyed on a protocol's name. */
-(function (root) {
-  'use strict';
-  var MODEL = {
-    name: 'comparables-2',
-    g_floor: -40, g_cap: 60,         // 7-day change clamp, per cent
-    ridge: 1,                        // ridge on every term but the intercept
-    cat_k: [0, 2, 4, 8, 16],         // category shrink pseudo-counts tried; held-out error picks one
-    keep_gain: 0.005,                // a candidate term stays only if it cuts held-out RMSE by 0.5%
-    odds_k: 4, folds: 5,
-    drop_share: 0.05,                // assumed share of implied value given to farmers (page can vary it)
-    positions: [250, 1000, 5000],
-    farm_ratio: 3,                   // position = smallest one whose expected drop is >= 3x the plan's gas
-    apr_farm: 0.05, apr_bet: 0.02    // net expected drop a year on that capital: Farm >= 5%, Small bet >= 2%
-  };
-  var NOT_COMP = ['CEX', 'Bridge', 'Canonical Bridge'];
-  var ASIDE = ['CEX', 'Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC'];
-  var VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
-  var WRAPPED = /\b(wrapped|staked|staking)\b/i;
-  var EXCHANGE = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/;
-  var FAMILY = {
-    vault: ['Risk Curators', 'Onchain Capital Allocator', 'Yield', 'Yield Aggregator', 'Liquidity Manager', 'Leveraged Farming', 'Farm', 'Options Vault', 'Basis Trading', 'Staking Pool', 'Restaking', 'Indexes', 'Governance Incentives', 'Insurance'],
-    lend: ['Lending', 'CDP', 'CDP Manager', 'Uncollateralized Lending'],
-    trade: ['Dexs', 'Derivatives', 'Interest Rate Derivatives', 'Prediction Market', 'OTC Marketplace', 'Options', 'Synthetics'],
-    stable: ['Dual-Token Stablecoin', 'Stablecoin Wrapper', 'CeDeFi', 'RWA', 'Payments', 'Crypto Card Issuer', 'Algo-Stables'],
-    stake: ['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Anchor BTC', 'Decentralized BTC']
-  };
-  var FAMS = ['lend', 'other', 'stable', 'stake', 'trade', 'vault'];
-  // Typical dollars per transaction by chain (an estimate, not snapshot data); others use DEFAULT_GAS.
-  var GAS = { Ethereum: 3.5, Bitcoin: 2.5, Tron: 1.2, Binance: 0.08, BSC: 0.08, Avalanche: 0.06, Polygon: 0.02, Arbitrum: 0.04, Base: 0.03, Optimism: 0.03, Linea: 0.05, Scroll: 0.05, Blast: 0.03, Mantle: 0.03, Ink: 0.02, Unichain: 0.02, Katana: 0.02, Sonic: 0.02, Berachain: 0.03, Hyperliquid: 0.01, 'Hyperliquid L1': 0.01, Solana: 0.01, Sui: 0.01, Aptos: 0.01, TON: 0.03, Near: 0.01, Starknet: 0.03, Plasma: 0.01, Monad: 0.01, Stellar: 0.01, Cardano: 0.2, Bittensor: 0.01 };
-  var DEFAULT_GAS = 0.15, DAY = 86400000;
+/* Token Radar v3 model "evidence-3". The same file runs in the build (main.ts) and in the page (recheck).
+   It reads only the snapshot's own figures: no protocol names, no network, every random draw seeded. */
+(function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(); else root.Radar = make(); })(this, function () {
+'use strict';
+const SEED = 20261214, BOOT = 200, K_CAT = 4, MIN_GAIN = 0.01, TBILL = 0.043;
+const GAS = { Solana: 0.25, Sui: 0.2, Aptos: 0.2, Polygon: 0.3, Sonic: 0.3, Hyperliquid: 0.3, 'Hyperliquid L1': 0.3, BSC: 0.35, Base: 0.4, Arbitrum: 0.45, Optimism: 0.5, Avalanche: 0.5, Ethereum: 3 };
+const GAS_OTHER = 0.6;
+const NO_FARM = /^(CEX|Bridge|Canonical Bridge|Cross Chain Bridge)$/;
+const DEFAULTS = { cap: 5000, share: 0.1, days: 120 };
+const TERMS = [
+  { key: 'fam', label: 'Family effect (5 use-groups, shrunk k=4)' },
+  { key: 'cat', label: 'Category effect (shrunk k=4)' },
+  { key: 'g', label: '7-day TVL growth (clipped -40..+60%)' },
+  { key: 'age', label: 'Years listed (no-token age for rows)' },
+  { key: 'ch', label: 'Chain count (log)' },
+  { key: 'pl', label: 'Placebo: growth shuffled across comps' },
+];
 
-  function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
-  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-  function r4(n) { return Math.round(n * 1e4) / 1e4; }
-  function bySlug(a, b) { return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0; }
-  function familyOf(c) { for (var k in FAMILY) if (FAMILY[k].indexOf(c) >= 0) return k; return 'other'; }
-  function ageDays(asOf, d) {
-    if (!d) return null;
-    var a = Date.parse(asOf + 'T00:00:00Z'), b = Date.parse(d + 'T00:00:00Z');
-    return isFinite(a) && isFinite(b) ? Math.max(0, Math.floor((a - b) / DAY)) : null;
+// ---- small numeric helpers ----
+function rng(seed) { let s = seed >>> 0; return function () { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function quant(a, p) { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y), i = (s.length - 1) * p, lo = Math.floor(i); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo); }
+const med = (a) => quant(a, 0.5);
+const dot = (b, x) => { let s = 0; for (let i = 0; i < b.length; i++) s += b[i] * x[i]; return s; };
+const miss = (res) => Math.exp(med(res.map(Math.abs)));
+function solve(A, b) {
+  const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    const t = M[c]; M[c] = M[p]; M[p] = t; const d = M[c][c] || 1e-12;
+    for (let r = 0; r < n; r++) { if (r === c) continue; const f = M[r][c] / d; if (f) for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
   }
-  function recordsToken(p) { return p.gecko_id !== null || p.symbol !== null || num(p.mcap_usd, 0) > 0; }
-  function isTrading(p) { return num(p.mcap_usd, 0) > 0 && p.tvl_usd > 0; }
-  function isComparable(p) { return isTrading(p) && NOT_COMP.indexOf(p.category) < 0 && !VERSIONED.test(p.name); }
-  // Why a protocol with no token record is not a farm candidate, or null if it is one.
-  function asideReason(p) {
-    if (ASIDE.indexOf(p.category) >= 0) return p.category + ': its value is another asset\'s or an exchange\'s';
-    if (VERSIONED.test(p.name)) return 'versioned deployment: a parent\'s token usually covers it';
-    if (WRAPPED.test(p.name)) return 'wrapped or staked product of another asset';
-    if (EXCHANGE.test(p.name)) return 'exchange product';
-    return null;
+  return M.map((r, i) => r[n] / (r[i] || 1e-12));
+}
+function wls(X, y, w, ridge) {
+  const k = X[0].length, A = [], b = new Array(k).fill(0);
+  for (let a = 0; a < k; a++) A.push(new Array(k).fill(0));
+  for (let i = 0; i < X.length; i++) { const x = X[i], wi = w[i]; for (let a = 0; a < k; a++) { b[a] += wi * x[a] * y[i]; for (let c = 0; c < k; c++) A[a][c] += wi * x[a] * x[c]; } }
+  for (let a = 1; a < k; a++) A[a][a] += ridge;
+  return solve(A, b);
+}
+// Huber regression by reweighting (fixed 30 passes, so two runs give the same bytes)
+function huber(X, y) {
+  let w = y.map(() => 1), beta = null;
+  for (let it = 0; it < 30; it++) {
+    beta = wls(X, y, w, 1e-6);
+    const r = y.map((v, i) => v - dot(beta, X[i])), s = 1.4826 * med(r.map(Math.abs)) || 1, d = 1.345 * s;
+    w = r.map((v) => (Math.abs(v) <= d ? 1 : d / Math.abs(v)));
   }
-  function g7(p) { return clamp(num(p.change_7d, 0), MODEL.g_floor, MODEL.g_cap) / 100; }
-  function tvl7(p) { return p.tvl_usd * (1 + g7(p)); }
+  return beta;
+}
 
-  // ---- linear algebra: ridge least squares (weights optional) and a dense solve
-  function solve(A, b) {
-    var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); }), i, j, k;
-    for (i = 0; i < n; i++) {
-      var p = i;
-      for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
-      var t = M[i]; M[i] = M[p]; M[p] = t;
-      for (j = i + 1; j < n; j++) { var f = M[j][i] / M[i][i]; for (k = i; k <= n; k++) M[j][k] -= f * M[i][k]; }
-    }
-    var x = new Array(n);
-    for (i = n - 1; i >= 0; i--) { var s = M[i][n]; for (j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / M[i][i]; }
-    return x;
-  }
-  function ridge(X, y, lam, w) {
-    var d = X[0].length, A = [], b = [], i, j, k;
-    for (i = 0; i < d; i++) { A.push(new Array(d).fill(0)); b.push(0); }
-    for (k = 0; k < X.length; k++) {
-      var wk = w ? w[k] : 1;
-      for (i = 0; i < d; i++) { b[i] += wk * X[k][i] * y[k]; for (j = 0; j < d; j++) A[i][j] += wk * X[k][i] * X[k][j]; }
-    }
-    for (i = 1; i < d; i++) A[i][i] += lam;
-    return solve(A, b);
-  }
-  function dot(a, b) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
-  function quantile(xs, q) { var s = xs.slice().sort(function (a, b) { return a - b; }), h = (s.length - 1) * q, l = Math.floor(h); return s[l] + (s[Math.min(l + 1, s.length - 1)] - s[l]) * (h - l); }
-
-  // ---- value model
-  var TERMS = {
-    family: { label: 'Category family (6 groups)', f: function (p) { var f = familyOf(p.category); return FAMS.slice(1).map(function (x) { return f === x ? 1 : 0; }); } },
-    growth: { label: '7-day TVL growth', f: function (p) { return [g7(p)]; } },
-    age: { label: 'Days listed with no token, ln(1+d)', f: function (p, asOf) { var a = ageDays(asOf, p.listed_at); return [Math.log1p(a === null ? 365 : a)]; } },
-    chains: { label: 'Chain count, ln(1+n)', f: function (p) { return [Math.log1p(p.chains.length)]; } }
-  };
-  function rowX(p, terms, asOf) {
-    var x = [1, Math.log(tvl7(p))];
-    terms.forEach(function (t) { x = x.concat(TERMS[t].f(p, asOf)); });
-    return x;
-  }
-  // Fits on the rows in idx; returns weights and each category's shrunk residual effect.
-  function fitOn(P, idx, terms, k, asOf) {
-    var X = idx.map(function (i) { return rowX(P[i], terms, asOf); }), y = idx.map(function (i) { return Math.log(P[i].mcap_usd); });
-    var w = ridge(X, y, MODEL.ridge), cat = {};
-    idx.forEach(function (i, n) { var c = P[i].category || '-', e = cat[c] || (cat[c] = { n: 0, s: 0 }); e.n++; e.s += y[n] - dot(w, X[n]); });
-    Object.keys(cat).forEach(function (c) { cat[c].eff = k > 0 ? r4(cat[c].s / (cat[c].n + k)) : 0; });
-    return { w: w, cat: cat };
-  }
-  function predict(f, p, terms, asOf) { var e = f.cat[p.category || '-']; return dot(f.w, rowX(p, terms, asOf)) + (e ? e.eff : 0); }
-  function looErrors(P, terms, k, asOf) {
-    var all = P.map(function (_, i) { return i; });
-    return P.map(function (p, i) { var f = fitOn(P, all.filter(function (j) { return j !== i; }), terms, k, asOf); return Math.log(p.mcap_usd) - predict(f, p, terms, asOf); });
-  }
-  function rmse(e) { return Math.sqrt(e.reduce(function (s, v) { return s + v * v; }, 0) / e.length); }
-  function r2of(e, ys) { var m = ys.reduce(function (s, v) { return s + v; }, 0) / ys.length, v = ys.reduce(function (s, y) { return s + (y - m) * (y - m); }, 0) / ys.length; return 1 - (rmse(e) * rmse(e)) / v; }
-  function score(e, ys) { var a = e.map(Math.abs); return { rmse: r4(rmse(e)), r2: r4(r2of(e, ys)), mae: r4(quantile(a, 0.5)), within2x: r4(a.filter(function (v) { return v <= Math.LN2; }).length / a.length) }; }
-
-  function fitValue(comps, asOf) {
-    var ys = comps.map(function (p) { return Math.log(p.mcap_usd); });
-    var terms = [], tests = [], best = rmse(looErrors(comps, terms, 0, asOf)), changed = true;
-    while (changed) {   // forward selection on leave-one-out RMSE
-      changed = false;
-      var pick = null, pickE = best * (1 - MODEL.keep_gain), round = [];
-      Object.keys(TERMS).forEach(function (t) {
-        if (terms.indexOf(t) >= 0) return;
-        var e = rmse(looErrors(comps, terms.concat([t]), 0, asOf));
-        round.push({ term: t, label: TERMS[t].label, step: terms.length + 1, rmse_before: r4(best), rmse_after: r4(e), kept: false });
-        if (e < pickE) { pick = t; pickE = e; }
-      });
-      round.forEach(function (r) { r.kept = r.term === pick; });
-      tests = tests.concat(round);
-      if (pick) { terms.push(pick); best = pickE; changed = true; }
-    }
-    var kBest = 0, kErr = Infinity, kTests = [];
-    MODEL.cat_k.forEach(function (k) { var e = rmse(looErrors(comps, terms, k, asOf)); kTests.push({ k: k, rmse: r4(e) }); if (e < kErr - 1e-9) { kErr = e; kBest = k; } });
-    var loo = looErrors(comps, terms, kBest, asOf);
-    var all = fitOn(comps, comps.map(function (_, i) { return i; }), terms, kBest, asOf);
-    // baselines, held out the same way: the starter's 0.25 x TVL, and the comparables' median mcap/TVL
-    var starter = comps.map(function (p) { return Math.log(p.mcap_usd) - Math.log(0.25 * p.tvl_usd); });
-    var ratio = comps.map(function (p, i) { var o = comps.filter(function (_, j) { return j !== i; }).map(function (q) { return Math.log(q.mcap_usd / q.tvl_usd); }); return Math.log(p.mcap_usd / p.tvl_usd) - quantile(o, 0.5); });
-    var tvlOnly = looErrors(comps, [], 0, asOf);
-    return {
-      terms: terms, k: kBest, w: all.w.map(r4), cat: all.cat, n: comps.length, tests: tests, k_tests: kTests,
-      band: { p10: r4(quantile(loo, 0.1)), p25: r4(quantile(loo, 0.25)), p75: r4(quantile(loo, 0.75)), p90: r4(quantile(loo, 0.9)) },
-      heldout: { model: score(loo, ys), tvl_only: score(tvlOnly, ys), median_ratio: score(ratio, ys), starter: score(starter, ys) },
-      loo: comps.map(function (p, i) { return { slug: p.slug, actual: r4(ys[i]), pred: r4(ys[i] - loo[i]) }; })
+// ---- the ledger: every protocol gets a lane and a reason ----
+function features(snap) {
+  const asOf = Date.parse(snap.as_of), watch = new Set(snap.watchlist);
+  const tok = (p) => !!(p.mcap_usd > 0 || p.gecko_id || p.symbol);
+  const parents = new Set();
+  for (const p of snap.protocols) if (tok(p)) { const w = p.name.toLowerCase().split(/[\s.\-_]+/)[0]; if (w.length >= 3) parents.add(w); }
+  const ages = snap.protocols.filter((p) => p.listed_at).map((p) => (asOf - Date.parse(p.listed_at)) / 31557600000);
+  const ageMed = med(ages);
+  return snap.protocols.map((p) => {
+    const words = p.name.toLowerCase().split(/[\s.\-_]+/), known = !!p.listed_at;
+    const f = {
+      slug: p.slug, name: p.name, cat: p.category || 'Other', fam: family(p.category || 'Other'), chains: p.chains || [], tvl: p.tvl_usd, mcap: p.mcap_usd || 0,
+      x: Math.log(p.tvl_usd), g: Math.max(-0.4, Math.min(0.6, p.change_7d == null ? 0 : p.change_7d / 100)), chg: p.change_7d == null ? null : p.change_7d / 100,
+      age: known ? (asOf - Date.parse(p.listed_at)) / 31557600000 : ageMed, ageKnown: known, listed: p.listed_at || '',
+      ch: Math.log(Math.max(1, (p.chains || []).length)), tok: tok(p), watch: watch.has(p.slug), lane: '', why: '',
     };
-  }
+    f.pl = f.g;
+    if (f.mcap > 0) { f.lane = NO_FARM.test(f.cat) ? 'out' : 'comp'; f.why = f.lane === 'comp' ? 'token trades: priced comparable' : 'token trades, but a venue/bridge: kept out of the fit'; }
+    else if (f.tok) { f.lane = 'aside'; f.why = 'token recorded, no market price'; }
+    else if (f.watch) { f.lane = 'rank'; f.why = 'watchlist: no token recorded'; }
+    else if (NO_FARM.test(f.cat)) { f.lane = 'aside'; f.why = 'exchange or bridge: no user drop to farm'; }
+    else if (/\bv\d+\b/.test(p.name.toLowerCase())) { f.lane = 'aside'; f.why = 'versioned deployment of a listed protocol'; }
+    else if (/\b(wrapped|staked|bridged|staking|lst)\b/.test(p.name.toLowerCase())) { f.lane = 'aside'; f.why = 'wrapped/staked product of an existing token'; }
+    else if (words.length > 1 && parents.has(words[0])) { f.lane = 'aside'; f.why = 'product line of a token-trading protocol'; }
+    else { f.lane = 'rank'; f.why = f.tvl >= snap.floor_usd ? 'no token recorded, above floor' : 'no token recorded, below floor (early)'; }
+    return f;
+  });
+}
 
-  // ---- odds model: logistic IRLS with ridge, then a shrunk category offset on the logit scale
-  var ODDS = ['ln TVL (centred)', 'ln(1+days listed)', 'listing date unknown', '7-day growth', 'ln(1+chains)'];
-  function oddsX(p, asOf, mu) { var a = ageDays(asOf, p.listed_at); return [1, Math.log(p.tvl_usd) - mu, Math.log1p(a === null ? 0 : a), a === null ? 1 : 0, g7(p), Math.log1p(p.chains.length)]; }
-  function sig(z) { return 1 / (1 + Math.exp(-z)); }
-  function logit(X, y) {
-    var w = new Array(X[0].length).fill(0);
-    for (var it = 0; it < 30; it++) {
-      var z = X.map(function (x) { return dot(w, x); }), pr = z.map(sig), W = pr.map(function (q) { return Math.max(q * (1 - q), 1e-6); });
-      var adj = z.map(function (v, i) { return v + (y[i] - pr[i]) / W[i]; });
-      w = ridge(X, adj, MODEL.ridge, W);
+// ---- value-if-launched: robust size curve + terms that must earn their place ----
+const GROUP = { cat: 1, fam: 1 };
+function design(f, terms) { const x = [1, f.x]; for (const t of terms) if (!GROUP[t]) x.push(f[t]); return x; }
+const groupFx = (m, f) => m.terms.reduce((s, t) => s + (GROUP[t] ? m.ce[t][f[t]] || 0 : 0), 0);
+// group effects (category, family) are shrunk residual means, fitted in turn after the line
+function fitValue(data, terms) {
+  const X = data.map((f) => design(f, terms)), y = data.map((f) => Math.log(f.mcap)), beta = huber(X, y);
+  let res = y.map((v, i) => v - dot(beta, X[i])); const ce = {};
+  for (const t of terms) {
+    if (!GROUP[t]) continue;
+    const sum = {}, n = {}, e = (ce[t] = {});
+    data.forEach((f, i) => { sum[f[t]] = (sum[f[t]] || 0) + res[i]; n[f[t]] = (n[f[t]] || 0) + 1; });
+    for (const c in sum) e[c] = sum[c] / (n[c] + K_CAT);
+    res = res.map((r, i) => r - e[data[i][t]]);
+  }
+  return { terms, beta, ce, res };
+}
+const predict = (m, f) => dot(m.beta, design(f, m.terms)) + groupFx(m, f);
+function looRes(data, terms) { return data.map((f, i) => Math.log(f.mcap) - predict(fitValue(data.filter((_, j) => j !== i), terms), f)); }
+function walkForward(data, terms) {
+  const s = data.slice().sort((a, b) => (a.listed < b.listed ? -1 : a.listed > b.listed ? 1 : a.slug < b.slug ? -1 : 1));
+  const res = [], cov = { in50: 0, in80: 0, n: 0 }, n = s.length;
+  for (const cut of [0.5, 0.6, 0.7, 0.8, 0.9]) {
+    const a = Math.floor(n * cut), b = Math.min(n, Math.floor(n * (cut + 0.1)));
+    const m = fitValue(s.slice(0, a), terms), q = [0.1, 0.25, 0.75, 0.9].map((p) => quant(m.res, p));
+    for (const f of s.slice(a, b)) {
+      const r = Math.log(f.mcap) - predict(m, f); res.push(r); cov.n++;
+      if (r >= q[1] && r <= q[2]) cov.in50++; if (r >= q[0] && r <= q[3]) cov.in80++;
     }
-    return w;
   }
-  function oddsFitOn(U, idx, asOf, mu) {
-    var X = idx.map(function (i) { return oddsX(U[i], asOf, mu); }), y = idx.map(function (i) { return recordsToken(U[i]) ? 1 : 0; });
-    var w = logit(X, y).map(r4), cat = {};
-    idx.forEach(function (i, n) { var q = sig(dot(w, X[n])), c = U[i].category || '-', e = cat[c] || (cat[c] = { n: 0, r: 0, v: 0 }); e.n++; e.r += y[n] - q; e.v += q * (1 - q); });
-    Object.keys(cat).forEach(function (c) { var e = cat[c]; cat[c] = { n: e.n, eff: r4(e.r / (e.v + MODEL.odds_k * 0.25)) }; });
-    return { w: w, cat: cat };
+  return { res, cov };
+}
+function selectTerms(comps) {
+  let terms = [], loo = miss(looRes(comps, [])), wf = miss(walkForward(comps, []).res);
+  const table = [{ key: 'base', label: 'Size curve only: ln mcap ~ ln TVL (Huber)', loo, wf, kept: true }];
+  for (const t of TERMS) {
+    const cand = terms.concat([t.key]), L = miss(looRes(comps, cand)), W = miss(walkForward(comps, cand).res);
+    const kept = L < loo * (1 - MIN_GAIN) && W < wf * (1 - MIN_GAIN);
+    table.push({ key: t.key, label: t.label, loo: L, wf: W, before: [loo, wf], kept });
+    if (kept) { terms = cand; loo = L; wf = W; }
   }
-  function oddsPredict(f, p, asOf, mu) { var e = f.cat[p.category || '-']; return sig(dot(f.w, oddsX(p, asOf, mu)) + (e ? e.eff : 0)); }
-  function fitOdds(U, asOf) {
-    var mu = r4(U.reduce(function (s, p) { return s + Math.log(p.tvl_usd); }, 0) / U.length);
-    var y = U.map(function (p) { return recordsToken(p) ? 1 : 0; }), base = y.reduce(function (s, v) { return s + v; }, 0) / y.length;
-    var cv = new Array(U.length);
-    for (var f = 0; f < MODEL.folds; f++) {
-      var tr = [], te = [];
-      U.forEach(function (_, i) { (i % MODEL.folds === f ? te : tr).push(i); });
-      var m = oddsFitOn(U, tr, asOf, mu);
-      te.forEach(function (i) { cv[i] = oddsPredict(m, U[i], asOf, mu); });
+  return { terms, table, loo, wf };
+}
+
+// ---- token odds: logistic on the peers' own record ----
+function oddsDesign(f, rate) { return [1, f.x, f.age, f.ch, rate]; }
+function catRates(data) {
+  const base = data.filter((f) => f.tok).length / data.length, a = {}, n = {};
+  for (const f of data) { n[f.cat] = (n[f.cat] || 0) + 1; a[f.cat] = (a[f.cat] || 0) + (f.tok ? 1 : 0); }
+  return (c) => ((a[c] || 0) + K_CAT * base) / ((n[c] || 0) + K_CAT);
+}
+function fitOdds(data) {
+  const rate = catRates(data), X = data.map((f) => oddsDesign(f, rate(f.cat))), y = data.map((f) => (f.tok ? 1 : 0));
+  let beta = [0, 0, 0, 0, 0];
+  for (let it = 0; it < 25; it++) {
+    const w = [], z = [];
+    X.forEach((x, i) => { const e = dot(beta, x), p = 1 / (1 + Math.exp(-e)), v = Math.max(p * (1 - p), 1e-6); w.push(v); z.push(e + (y[i] - p) / v); });
+    beta = wls(X, z, w, 1);
+  }
+  return { beta, rate };
+}
+const oddsOf = (m, f) => Math.min(0.98, Math.max(0.02, 1 / (1 + Math.exp(-dot(m.beta, oddsDesign(f, m.rate(f.cat)))))));
+function auc(p, y) {
+  const idx = p.map((v, i) => i).sort((a, b) => p[a] - p[b]); let r = 0, pos = 0;
+  idx.forEach((i, k) => { if (y[i]) { r += k + 1; pos++; } });
+  const neg = y.length - pos; return pos && neg ? (r - (pos * (pos + 1)) / 2) / (pos * neg) : 0.5;
+}
+function checkOdds(data) {
+  const R = rng(SEED + 1), fold = data.map(() => Math.floor(R() * 5)), p = [], y = [], bp = [];
+  for (let k = 0; k < 5; k++) {
+    const tr = data.filter((_, i) => fold[i] !== k), m = fitOdds(tr), base = tr.filter((f) => f.tok).length / tr.length;
+    data.forEach((f, i) => { if (fold[i] === k) { p.push(oddsOf(m, f)); y.push(f.tok ? 1 : 0); bp.push(base); } });
+  }
+  const brier = (q) => q.reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / y.length;
+  const order = p.map((v, i) => i).sort((a, b) => p[a] - p[b]), bins = [];
+  for (let b = 0; b < 5; b++) { const ids = order.slice(Math.floor((b * order.length) / 5), Math.floor(((b + 1) * order.length) / 5)); bins.push({ pred: ids.reduce((s, i) => s + p[i], 0) / ids.length, act: ids.reduce((s, i) => s + y[i], 0) / ids.length, n: ids.length }); }
+  return { n: y.length, brier: brier(p), base: brier(bp), auc: auc(p, y), bins };
+}
+
+// ---- costed farm plan: expected drop minus gas minus capital carry ----
+function family(c) {
+  if (/Curator|Allocator|Yield|Basis|RWA|Wrapper|CeDeFi|Leveraged|Liquidity Manager|Index|Farm|Vault|Insurance|Governance/.test(c)) return 'vault';
+  if (/Lend|CDP|Collateral|Stable|Algo|Reserve/.test(c)) return 'lend';
+  if (/Dex|Deriv|Option|Prediction|Synth|Launch|OTC|NFT|AI/.test(c)) return 'trade';
+  if (/Stak|BTC/.test(c)) return 'stake';
+  return 'chain';
+}
+const usd = (v) => (v >= 100 ? '$' + Math.round(v).toLocaleString('en-US') : '$' + v.toFixed(2));
+function farmPlan(r, o) {
+  o = Object.assign({}, DEFAULTS, o || {});
+  const opts = (r.chains.length ? r.chains : ['Ethereum']).map((c) => [c, c in GAS ? GAS[c] : GAS_OTHER]).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+  const chain = opts[0][0], gas = opts[0][1], fam = family(r.cat), weeks = Math.max(1, Math.round(o.days / 7));
+  const wk = fam === 'trade' ? { tx: weeks, fee: weeks * 0.6, min: 5 } : fam === 'lend' ? { tx: Math.ceil(weeks / 4), fee: 0, min: 4 } : { tx: 0, fee: 0, min: 2 };
+  const act = {
+    vault: ['Deposit ' + usd(o.cap) + ' USDC into its largest stable vault (approve + deposit, 2 tx).', 2, 10],
+    lend: ['Supply ' + usd(o.cap * 0.7) + ' and borrow 30% of it back into the same market, a points-earning loop at a safe 30% LTV (3 tx).', 3, 15],
+    trade: ['Add ' + usd(o.cap) + ' as two-sided liquidity in its deepest pool, or keep it as margin (2 tx).', 2, 12],
+    stake: ['Stake ' + usd(o.cap) + ' through its own app and keep the receipt token in the same wallet (2 tx).', 2, 10],
+    chain: ['Bridge ' + usd(o.cap) + ' in through the official bridge and use one native app on it (3 tx).', 3, 20],
+  }[fam];
+  const weekly = { vault: 'Hold. Check the points page once a week (' + weeks + ' checks, no tx).', lend: 'Re-check health factor monthly and top up if it falls under 1.6 (' + wk.tx + ' tx).', trade: 'One $200 trade a week to stay active (' + weeks + ' tx, ~0.3% fee each).', stake: 'Hold. Confirm points accrue weekly (' + weeks + ' checks, no tx).', chain: 'Use the chain weekly with one small native action (' + weeks + ' checks).' }[fam];
+  const share = r.tvl > 0 ? o.cap / (r.tvl + o.cap) : 0, span = Math.min(1, o.days / 180);
+  const drop = r.implied * o.share * share * span, txs = 1 + act[1] + wk.tx + 2;
+  const gasCost = txs * gas + wk.fee, carry = o.cap * TBILL * (o.days / 365), cost = gasCost + carry + 1;
+  const net = drop - cost, minutes = 10 + 5 + act[2] + weeks * wk.min + 5 + 10, nph = net / (minutes / 60);
+  const verdict = net > 0 && nph >= 15 ? 'Farm' : net > 0 ? 'Marginal' : 'Skip';
+  const steps = [
+    ['Fresh wallet on ' + chain + ' (cheapest of its ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + ' at ~' + usd(gas) + '/tx); fund ' + usd(o.cap) + ' USDC by exchange withdrawal.', 1 + gas, 10],
+    ['Open the official app, confirm a points or rewards page. The snapshot records no token for it; verify on its own site before depositing.', 0, 5],
+    [act[0], act[1] * gas, act[2]],
+    [weekly, wk.tx * gas + wk.fee, weeks * wk.min],
+    ['Exit if TVL falls 30% below ' + usd(r.tvl) + ', if 7-day change is under -20% two weeks running, or a token launches with no drop to depositors (1 tx).', gas, 5],
+    ['At launch claim only from the bookmarked official site (1 tx). Expected drop ' + usd(drop) + ' vs ' + usd(cost) + ' all-in cost incl. ' + usd(carry) + ' T-bill carry: net ' + usd(net) + ', ' + verdict + '.', gas, 10],
+  ].map(([t, c, m]) => ({ t, cost: c, min: m }));
+  return { chain, gas, fam, txs, drop, gasCost, carry, cost, net, minutes, nph, verdict, steps, o };
+}
+const stepText = (s) => s.t + ' Cost ~' + usd(s.cost) + ', time ~' + s.min + ' min.';
+
+// ---- the board ----
+function build(snap, opt) {
+  opt = opt || {};
+  const boot = opt.boot == null ? BOOT : opt.boot, F = features(snap);
+  const comps = F.filter((f) => f.lane === 'comp'), R = rng(SEED);
+  const perm = comps.map((f, i) => i);
+  for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); const t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  comps.forEach((f, i) => { f.pl = comps[perm[i]].g; });
+  const sel = selectTerms(comps), m = fitValue(comps, sel.terms);
+  const U = F.filter((f) => f.lane !== 'out' && !/^(exchange|versioned|wrapped|product)/.test(f.why) && !NO_FARM.test(f.cat));
+  const om = fitOdds(U), rows = F.filter((f) => f.lane === 'rank');
+  for (const r of rows) { r.lv = predict(m, r); r.vil = Math.exp(r.lv); r.odds = oddsOf(om, r); r.raw = r.vil * r.odds; }
+  if (boot) {
+    const A = rows.map(() => []), B = rows.map(() => []), ranks = rows.map(() => []);
+    for (let b = 0; b < boot; b++) {
+      const s = comps.map(() => comps[Math.floor(R() * comps.length)]), mb = fitValue(s, sel.terms);
+      const v = rows.map((r, i) => { const l = predict(mb, r); A[i].push(l); B[i].push(Math.exp(l + mb.res[Math.floor(R() * mb.res.length)]) * r.odds); return Math.exp(l) * r.odds; });
+      const order = v.map((x, i) => i).sort((a, c) => v[c] - v[a]); order.forEach((i, k) => ranks[i].push(k + 1));
     }
-    var brier = 0, bb = 0, ll = 0;
-    y.forEach(function (v, i) { brier += Math.pow(cv[i] - v, 2); bb += Math.pow(base - v, 2); ll -= v ? Math.log(cv[i]) : Math.log(1 - cv[i]); });
-    var order = cv.map(function (_, i) { return i; }).sort(function (a, b) { return cv[a] - cv[b]; }), bins = [];
-    for (var b = 0; b < 5; b++) {
-      var part = order.slice(Math.floor(b * order.length / 5), Math.floor((b + 1) * order.length / 5));
-      bins.push({ pred: r4(part.reduce(function (s, i) { return s + cv[i]; }, 0) / part.length), actual: r4(part.reduce(function (s, i) { return s + y[i]; }, 0) / part.length), n: part.length });
-    }
-    var full = oddsFitOn(U, U.map(function (_, i) { return i; }), asOf, mu);
-    return { mu: mu, w: full.w, cat: full.cat, n: U.length, base: r4(base), terms: ODDS,
-      heldout: { brier: r4(brier / y.length), brier_base: r4(bb / y.length), logloss: r4(ll / y.length), skill: r4(1 - brier / bb) }, calibration: bins };
+    rows.forEach((r, i) => { r.band = [0.1, 0.25, 0.75, 0.9].map((p) => quant(B[i], p)); r.rr = [Math.round(quant(ranks[i], 0.1)), Math.round(quant(ranks[i], 0.9))]; });
   }
-
-  // ---- per-row values (the page reruns these on every row)
-  function valueOf(p, V, asOf) {
-    var e = V.cat[p.category || '-'], x = rowX(p, V.terms, asOf), z = V.w[0] + V.w[1] * x[1], j = 2;
-    var parts = [{ label: 'Market line at TVL7 ' + usd(tvl7(p)), usd: Math.round(Math.exp(z)) }];
-    V.terms.forEach(function (t) {
-      var n = TERMS[t].f(p, asOf).length, s = 0;
-      for (var i = 0; i < n; i++, j++) s += V.w[j] * x[j];
-      z += s; parts.push({ label: t === 'family' ? familyOf(p.category) + ' family vs lend' : TERMS[t].label, mult: r4(Math.exp(s)) });
-    });
-    var ce = e ? e.eff : 0;
-    z += ce; parts.push({ label: (p.category || 'Uncategorised') + ' effect (' + (e ? e.n : 0) + ' comparable' + (e && e.n === 1 ? '' : 's') + ', k=' + V.k + ')', mult: r4(Math.exp(ce)) });
-    var implied = Math.max(1, Math.round(Math.exp(z)));
-    return { tvl7_usd: Math.round(tvl7(p)), g_used: r4(g7(p) * 100), age_days: ageDays(asOf, p.listed_at), parts: parts,
-      implied_value_usd: implied, p25_usd: Math.round(implied * Math.exp(V.band.p25)), p75_usd: Math.round(implied * Math.exp(V.band.p75)),
-      p10_usd: Math.round(implied * Math.exp(V.band.p10)), p90_usd: Math.round(implied * Math.exp(V.band.p90)), value_to_tvl: r4(implied / p.tvl_usd) };
-  }
-  function oddsOf(p, O, asOf) { return r4(oddsPredict(O, p, asOf, O.mu)); }
-
-  // ---- farm plan
-  function usd(n) { return n >= 1e9 ? '$' + (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? '$' + (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? '$' + Math.round(n / 1e3) + 'K' : n >= 100 ? '$' + Math.round(n) : '$' + n.toFixed(2); }
-  function gasOf(c) { return Object.prototype.hasOwnProperty.call(GAS, c) ? GAS[c] : DEFAULT_GAS; }
-  function farmChain(p) { var c = p.chains.length ? p.chains.slice(0, 2) : ['Ethereum']; return c[1] && gasOf(c[1]) < gasOf(c[0]) ? c[1] : c[0]; }
-  function holdDays(age) { return age === null ? 60 : age < 180 ? 90 : age < 730 ? 60 : 45; }
-  var ACTION = {
-    vault: ['Deposit {d} of USDC (or the vault\'s base asset) into the {n} vault with the most TVL on {c}; keep the receipt token in this wallet.', 2, '10 minutes'],
-    lend: ['Supply {d} of USDC to {n} on {c}, borrow 25% of it in another asset and keep the loan open, so both sides of the market count.', 3, '15 minutes'],
-    trade: ['Deposit {d} on {n} ({c}) into a stable or major-pair pool, or trade about 5x the deposit a week at 1-2x leverage, never more.', 2, '15 minutes, then 5 minutes a week'],
-    stable: ['Mint or buy {d} of {n}\'s own asset on {c} and hold it in its savings module if it has one (check the spread is under 0.3%).', 2, '10 minutes'],
-    stake: ['Deposit {d} of the asset {n} accepts on {c} and hold the receipt token; do not loop it.', 2, '20 minutes'],
-    other: ['Use {n}\'s main product on {c} with {d}: the deposit, stake or mint its app puts first, and keep the position open.', 2, '10 minutes']
-  };
-  function farmPlan(p, v, q, share) {
-    share = share || MODEL.drop_share;
-    var chain = farmChain(p), gas = gasOf(chain), fam = familyOf(p.category), hold = holdDays(v.age_days), weeks = Math.ceil(hold / 7), a = ACTION[fam];
-    var txs = 2 + a[1] + weeks + 2, gasTotal = gas * txs, perK = q * share * v.implied_value_usd * 1000 / p.tvl_usd;
-    // smallest position whose expected drop covers the gas farm_ratio times; its net yield a year decides
-    var dep = MODEL.positions.filter(function (d) { return perK * d / 1000 >= MODEL.farm_ratio * gasTotal; })[0] || 5000;
-    var est = perK * dep / 1000, apr = (est - gasTotal) / dep * 365 / hold, falling = num(p.change_7d, 0) <= -20;
-    var verdict = falling ? 'Watch' : apr >= MODEL.apr_farm ? 'Farm' : apr >= MODEL.apr_bet ? 'Small bet' : 'Watch';
-    var breakEven = perK > 0 ? Math.ceil(1000 * gasTotal / perK) : null;
-    var t = function (s) { return s.replace('{d}', usd(dep)).replace('{n}', p.name).replace('{c}', chain); };
-    var steps = [
-      { do: 'Open a fresh wallet for this farm and fund it on ' + chain + ' with ' + usd(dep) + ' plus ' + usd(Math.max(1, gas * (txs + 2))) + ' for gas' + (chain !== p.chains[0] ? ' (gas is cheaper here than on ' + p.chains[0] + ')' : '') + '.', cost: 'one exchange withdrawal or bridge, about ' + usd(Math.max(1, gas * 2)), time: '15 minutes' },
-      { do: 'Open ' + p.name + ' from its DefiLlama page (slug ' + p.slug + ') and check for a points or rewards page; without one you farm only a possible retroactive drop.', cost: 'free', time: '5 minutes' },
-      { do: t(a[0]), cost: usd(dep) + ' capital (it keeps its normal yield) and about ' + usd(gas * a[1]) + ' gas', time: a[2] },
-      { do: 'Make one qualifying action every 7 days for ' + hold + ' days (top-up, claim, rebalance or trade): ' + weeks + ' transactions.', cost: 'about ' + usd(gas * weeks) + ' gas in all', time: '5 minutes a week, ' + weeks * 5 + ' minutes in all' },
-      { do: 'Hold at least ' + usd(dep) + ' for the full ' + hold + ' days' + (v.age_days !== null && v.age_days < 180 ? '; it is young, so early time in position should weigh most' : '') + '.', cost: 'no extra cost', time: hold + ' days' },
-      { do: 'Exit if TVL drops under ' + usd(p.tvl_usd * 0.7) + ' (30% below today) or the 7-day change stays under -20% for two weeks: the record behind this value is gone.', cost: 'about ' + usd(gas * 2) + ' gas', time: '10 minutes' },
-      { do: 'Claim only from the protocol\'s own app, never with an unlimited approval. Whole plan: about ' + usd(gasTotal) + ' gas for an expected ' + usd(est) + ' (' + Math.round(q * 100) + '% peer token rate x ' + Math.round(share * 100) + '% airdrop share x implied value, pro rata TVL). Break-even position: ' + (breakEven ? usd(breakEven) : 'none') + '; verdict ' + verdict + ' at ' + (Math.round(apr * 1000) / 10) + '% net a year.', cost: 'free to check or claim', time: '5 minutes at the claim' }
-    ];
-    return { chain: chain, gas_per_tx_usd: gas, txs: txs, gas_total_usd: r4(gasTotal), deposit_usd: dep, hold_days: hold, family: fam, verdict: verdict, net_apr: r4(apr),
-      drop_per_1k_usd: Math.round(perK * 100) / 100, est_drop_usd: Math.round(est * 100) / 100, break_even_usd: breakEven, active_minutes: 50 + weeks * 5, steps: steps };
-  }
-  function stepText(s) { return s.do + ' Cost: ' + s.cost + '. Time: ' + s.time + '.'; }
-
-  function buildRadar(snap) {
-    var asOf = snap.as_of, P = snap.protocols.slice().sort(bySlug), watch = {};
-    snap.watchlist.forEach(function (s) { watch[s] = true; });
-    var comps = P.filter(isComparable), V = fitValue(comps, asOf);
-    var U = P.filter(function (p) { return p.tvl_usd > 0 && NOT_COMP.indexOf(p.category) < 0 && !VERSIONED.test(p.name) && !WRAPPED.test(p.name); });
-    var O = fitOdds(U, asOf);
-    var noTok = P.filter(function (p) { return !recordsToken(p); });
-    var chosen = noTok.filter(function (p) { return watch[p.slug] || asideReason(p) === null; });
-    var aside = noTok.filter(function (p) { return !watch[p.slug] && asideReason(p) !== null; }).map(function (p) { return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, reason: asideReason(p) }; }).sort(function (a, b) { return b.tvl_usd - a.tvl_usd; });
-    var scored = chosen.map(function (p) { return { p: p, v: valueOf(p, V, asOf), q: oddsOf(p, O, asOf) }; });
-    scored.sort(function (a, b) { return b.v.implied_value_usd - a.v.implied_value_usd || bySlug(a.p, b.p); });
-    var rows = scored.map(function (s, i) {
-      var plan = farmPlan(s.p, s.v, s.q), p = s.p;
-      return { rank: i + 1, slug: p.slug, name: p.name, category: p.category, family: familyOf(p.category), chains: p.chains, tvl_usd: p.tvl_usd, change_7d: p.change_7d, listed_at: p.listed_at,
-        lane: watch[p.slug] ? 'watchlist' : p.tvl_usd >= snap.floor_usd ? 'off list' : 'below floor', token_status: 'records no token', on_watchlist: !!watch[p.slug],
-        implied_value_usd: s.v.implied_value_usd, token_odds: s.q, expected_value_usd: Math.round(s.q * s.v.implied_value_usd), model: s.v, plan: plan, farm_steps: plan.steps.map(stepText) };
-    });
-    var trading = P.filter(isTrading).map(function (p) {
-      return { slug: p.slug, name: p.name, category: p.category, symbol: p.symbol, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, in_fit: isComparable(p), fitted_usd: isComparable(p) ? Math.round(Math.exp(predict(V, p, V.terms, asOf))) : null };
-    }).sort(function (a, b) { return b.mcap_usd - a.mcap_usd || bySlug(a, b); });
-    return { as_of: asOf, source: snap.source, floor_usd: snap.floor_usd, model: MODEL, value: V, odds: O,
-      counts: { protocols: P.length, watchlist: snap.watchlist.length, rows: rows.length, comparables: comps.length, trading: trading.length, aside: aside.length, below_floor: rows.filter(function (r) { return r.lane === 'below floor'; }).length, off_list: rows.filter(function (r) { return r.lane === 'off list'; }).length,
-        farm: rows.filter(function (r) { return r.plan.verdict === 'Farm'; }).length },
-      rows: rows, trading: trading, aside: aside };
-  }
-
-  var api = { MODEL: MODEL, buildRadar: buildRadar, valueOf: valueOf, oddsOf: oddsOf, farmPlan: farmPlan, stepText: stepText, usd: usd, familyOf: familyOf, ageDays: ageDays, recordsToken: recordsToken, asideReason: asideReason };
-  root.RadarModel = api;
-  if (typeof module === 'object' && module.exports) module.exports = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this);
+  rows.sort((a, b) => b.raw - a.raw || (a.slug < b.slug ? -1 : 1));
+  rows.forEach((r, i) => { r.rank = i + 1; r.implied = Math.max(1, Math.round(r.raw)); r.plan = farmPlan(r); });
+  const ev = { terms: sel.terms, table: sel.table, beta: m.beta, ce: m.ce, loo: sel.loo, wf: sel.wf, nComps: comps.length };
+  if (boot) { ev.cov = walkForward(comps, sel.terms).cov; ev.odds = checkOdds(U); ev.oddsBeta = om.beta; }
+  const lanes = {}; for (const f of F) lanes[f.lane] = (lanes[f.lane] || 0) + 1;
+  return { asOf: snap.as_of, floor: snap.floor_usd, rows, F, ev, lanes, watch: rows.filter((r) => r.watch).length, nWatch: snap.watchlist.length };
+}
+return { build, farmPlan, stepText, features, fitValue, predict, oddsOf, family, usd, DEFAULTS, TERMS, GAS, TBILL };
+});
