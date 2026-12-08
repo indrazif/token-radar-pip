@@ -1,5 +1,7 @@
-// Token Radar v3: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
+// Token Radar v4: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
 // checks its own board, then writes board.json, data.js, the dashboard, the screenshots and dossier.json.
+// v4 also seals the board: an FNV-1a fingerprint of every slug:value pair plus the implied total, which the
+// page recomputes from the raw snapshot and prints next to these numbers.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -40,13 +42,14 @@ for (const w of snap.watchlist) if (!rows.some((r) => r.slug === w)) fail('watch
 if (rows.filter((r) => !r.watchlist).length < 60) fail('fewer than 60 off-list rows');
 
 // the page gets the board, the evidence and the raw inputs, so it can recompute every value itself
+const seal = Radar.seal(radar.rows);
 const page = {
-  asOf: radar.asOf, floor: radar.floor, ev: radar.ev, lanes: radar.lanes, nWatch: radar.nWatch,
+  asOf: radar.asOf, floor: radar.floor, ev: radar.ev, lanes: radar.lanes, nWatch: radar.nWatch, seal,
   rows: radar.rows.map((r) => ({ s: r.slug, v: r.implied, l: r2(r.lv), o: Math.round(r.odds * 1e4) / 1e4, b: r.band.map(Math.round), rr: r.rr })),
   input: { as_of: snap.as_of, floor_usd: snap.floor_usd, watchlist: snap.watchlist, protocols: snap.protocols },
 };
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-3', rows }) + '\n');
+writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-4', seal, rows }) + '\n');
 writeFileSync(join(out, 'data.js'), 'window.RADAR = ' + JSON.stringify(page) + ';\n');
 for (const dir of ['dashboard', 'screenshots']) {
   const src = join(here, dir), dst = join(out, dir);
@@ -54,4 +57,4 @@ for (const dir of ['dashboard', 'screenshots']) {
   if (existsSync(src)) for (const n of readdirSync(src).sort()) copyFileSync(join(src, n), join(dst, n));
 }
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: 65536 }));
-console.log('board ' + rows.length + ' rows, watchlist ' + radar.watch + '/' + radar.nWatch + ', terms kept ' + radar.ev.terms.length + ', lanes ' + JSON.stringify(radar.lanes));
+console.log('board ' + rows.length + ' rows, watchlist ' + radar.watch + '/' + radar.nWatch + ', value terms ' + radar.ev.terms.join('+') + ', odds terms ' + radar.ev.oddsTerms.join('+') + ', seal ' + seal.fp + ', lanes ' + JSON.stringify(radar.lanes));
