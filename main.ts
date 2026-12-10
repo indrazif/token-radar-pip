@@ -1,7 +1,7 @@
-// Token Radar v5: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
+// Token Radar v6: reads the sealed snapshot, runs dashboard/model.js (the same file the page runs),
 // checks its own board, then writes board.json, data.js, the dashboard, the screenshots and dossier.json.
 // The board is sealed: an FNV-1a fingerprint of every slug:value pair plus the implied total, which the
-// page recomputes from the raw snapshot and prints next to these numbers. v5 farm steps carry when/tx.
+// page recomputes from the raw snapshot and prints next to these numbers. Farm steps carry when/cost/tx.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -50,7 +50,7 @@ const page = {
   input: { as_of: snap.as_of, floor_usd: snap.floor_usd, watchlist: snap.watchlist, protocols: snap.protocols },
 };
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-5', seal, rows }) + '\n');
+writeFileSync(join(out, 'board.json'), JSON.stringify({ as_of: snap.as_of, model: 'evidence-6', seal, rows }) + '\n');
 writeFileSync(join(out, 'data.js'), 'window.RADAR = ' + JSON.stringify(page) + ';\n');
 for (const dir of ['dashboard', 'screenshots']) {
   const src = join(here, dir), dst = join(out, dir);

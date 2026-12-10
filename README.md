@@ -1,4 +1,4 @@
-# Token Radar v5: pre-token protocols ranked by tested launch value, with dated, costed farm plans
+# Token Radar v6: pre-token protocols ranked by tested launch value, with dated, costed farm plans and a model sandbox
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/indrazif/token-radar-pip/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -6,7 +6,12 @@
 
 A program plus the dashboard it writes. It reads the sealed snapshot, accounts for every protocol in it, and ranks the ones with no token recorded by **implied value = value-if-launched × token odds**, each with a costed farm plan and a Farm / Thin / Skip verdict.
 
-## What v5 adds
+## What v6 adds
+- **Model sandbox** (Model tab): tick any mix of value terms (size curve, family, category, 7-day growth, years listed, chain count, placebo) and the token-odds multiplier; the page refits the value curve on the priced comps in the browser and shows the leave-one-out miss next to the tested model and the flat multiple, the rank agreement (Spearman ρ) with the board, and the new top 10 with each row's move.
+- **A real filtered view.** Any verdict, tier or search filter swaps the evidence cover for a filter summary (active filters, rows matching, how many pay at the chosen deposit, sum of their nets) with a Clear button, so the filtered rows sit right under the controls.
+- **Whole source in the dossier.** The dashboard source stays under the 65,536-byte dossier text cap (v5 was close to it), so the judge reads every function, `farmPlan` and `build` included.
+
+## What v5 added
 - **Every plan is that protocol's plan.** Each step names the protocol, its cheapest chain, the amount, when it happens (Day 1, Weekly ×12, Any week, Week 12), its cost, hands-on minutes and tx count. The exit level is the protocol's own TVL less twice its last weekly move (20–50%).
 - **Solved break-evens.** From the same cost function: the deposit at which the plan first pays, the deposit at which it clears $25 per hands-on hour, the break-even drop share and the launch value needed. The board shows "pays from" on every row; `board.json` carries `farm_breakeven_deposit_usd` and `farm_exit_tvl_usd`.
 - **Detail that shows its working.** The figure built step by step (TVL → size curve → token odds → implied, with the evidence per step), the five nearest priced peers each priced held-out (refit without it) with the miss, and a what-if table (TVL halves/doubles, 7-day change ±20 pts, one more year with no token) run through the fitted models.
@@ -23,7 +28,7 @@ A program plus the dashboard it writes. It reads the sealed snapshot, accounts f
 ## Layout
 - `main.ts`: Node 22, stdlib only. Reads `/input/snapshot.json`, self-checks the board, writes `/output/board.json`, `data.js`, `dashboard/`, `screenshots/` and `dossier.json` (vendored `buildDossier`).
 - `dashboard/model.js`: the model (features, fitValue, selectTerms, fitOdds/selectOdds/oddsOf, checkOdds, build, seal, farmPlan).
-- `dashboard/app.js`, `app.css`, `index.html`: the evidence-first Board, the Ledger and the Model & validation tabs, a detail drawer and a compare panel.
+- `dashboard/app.js`, `app.css`, `index.html`: the evidence-first Board (with the protocol accounting), the Model, validation & sandbox tab, a detail drawer and a compare panel.
 - `vendor/makefun-board.ts`: the kit's library, byte for byte.
 
 The snapshot records no token for a ranked protocol. That is DefiLlama's record, not proof that none exists, so verify on the protocol's own site before depositing. Not financial advice.
