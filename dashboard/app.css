@@ -1,4 +1,4 @@
-/* Token Radar v4: warm paper palette, ink headings, one accent per meaning (teal = kept/farm, amber = thin, brick = skip) */
+/* Token Radar v6: warm paper palette, ink headings, one accent per meaning (teal = kept/farm, amber = thin, brick = skip) */
 :root{--bg:#f6f1e7;--panel:#fffdf8;--line:#e2d9c6;--ink:#1d2433;--mute:#6b6556;--acc:#1f6f6a;--head:#13233f;--farm:#17795b;--marg:#b26a00;--skip:#b23a32;--comp:#6c5bb8;--soft:#efe7d6;--hl:#e7f1ec}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.42 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -68,12 +68,12 @@ td.n{text-align:right;font-variant-numeric:tabular-nums}
 .plan td:nth-child(2){white-space:nowrap;color:var(--acc);font-weight:700}
 .cmp table{table-layout:fixed}.cmp th[scope]{text-align:left;text-transform:none;font-size:12px;color:var(--ink);background:var(--panel)}.cmp td{text-align:left}
 .drawer h2{margin:0 0 2px;font-size:22px;color:var(--head)}.drawer .x{float:right;cursor:pointer;color:var(--mute);font-size:18px}
-.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0}
-.flow div{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
-.flow i{display:block;font-style:normal;color:var(--mute);font-size:11px}.flow b{font:700 17px Georgia,serif;color:var(--head)}
 svg text{fill:var(--mute);font-size:10px}
-.chips a{cursor:pointer;margin-right:6px;padding:2px 9px;border:1px solid var(--line);border-radius:12px;color:var(--mute);background:var(--panel)}
-.chips a.on{color:#fff;background:var(--head);border-color:var(--head)}
 .cmp{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 11px;margin-bottom:9px}
 td.c{width:22px}
 td.c input{accent-color:var(--acc);width:15px;height:15px}
+.fl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--hl);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:8px;padding:7px 11px;margin-bottom:9px}
+.fl b{color:var(--head);margin-right:4px}.fl span{background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-weight:600}
+.fl em{font-style:normal;color:var(--mute);flex:1}.fl button{margin-left:auto}
+.sbr{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 6px}.sbx{display:flex;gap:5px;align-items:center;cursor:pointer}.sbx input{accent-color:var(--acc)}
+.sbk{background:var(--soft);border-radius:6px;padding:5px 9px}.sb table{max-width:760px}

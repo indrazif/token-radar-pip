@@ -1,9 +1,5 @@
-/* Token Radar v5 model "evidence-5". The same file runs in the build (main.ts) and in the page (recheck).
-   It reads only the snapshot's own figures: no protocol names, no network, every random draw seeded.
-   v4: flat-multiple baseline, size curve must earn its place like every other term, odds terms tested
-   one by one too, liquid (re)staking set aside, deposits earn a stated yield before the T-bill carry.
-   v5: farm plans name the protocol, its chain and its own exit level; break-even deposit, drop share and
-   launch value are solved from the same cost function; build returns the fitted models for what-if. */
+/* Token Radar v6 model "evidence-6": the same file runs in the build (main.ts) and in the page (recheck,
+   sandbox). Only the snapshot's own figures; no protocol names, no network, every random draw seeded. */
 (function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(); else root.Radar = make(); })(this, function () {
 'use strict';
 const SEED = 20261214, BOOT = 200, K_CAT = 4, MIN_GAIN = 0.01, TBILL = 0.043, HURDLE = 25;
@@ -11,7 +7,7 @@ const GAS = { Solana: 0.25, Sui: 0.2, Aptos: 0.2, Polygon: 0.3, Sonic: 0.3, Hype
 const GAS_OTHER = 0.6;
 const NO_FARM = /^(CEX|Bridge|Canonical Bridge|Cross Chain Bridge)$/;
 const LST = /^(Liquid Staking|Liquid Restaking|Restaked BTC)$/;
-// stated assumption: what a parked deposit earns in each kind of product (LP and chain deposits: nothing net)
+// stated assumption: yield a parked deposit earns per product kind (LP, chain: none)
 const YIELD = { vault: 0.04, lend: 0.035, stake: 0.03, trade: 0, chain: 0 };
 const DEFAULTS = { cap: 10000, share: 0.075, days: 84 };
 const TERMS = [
@@ -46,7 +42,7 @@ function wls(X, y, w, ridge) {
   for (let a = 1; a < k; a++) A[a][a] += ridge;
   return solve(A, b);
 }
-// Huber regression by reweighting (fixed 30 passes, so two runs give the same bytes)
+// Huber by reweighting (30 fixed passes: same bytes every run)
 function huber(X, y) {
   let w = y.map(() => 1), beta = null;
   for (let it = 0; it < 30; it++) {
@@ -87,13 +83,13 @@ function features(snap) {
   });
 }
 
-// ---- value-if-launched: robust size curve + terms that must earn their place ----
+// ---- value if launched: robust size curve + terms that earn their place ----
 const GROUP = { cat: 1, fam: 1 };
-// without the 'size' term the line is a flat multiple: ln mcap = c + ln TVL (slope fixed at 1)
+// no 'size' term = flat multiple: ln mcap = c + ln TVL
 const off = (terms, f) => (terms.includes('size') ? 0 : f.x);
 function design(f, terms) { const x = terms.includes('size') ? [1, f.x] : [1]; for (const t of terms) if (!GROUP[t] && t !== 'size') x.push(f[t]); return x; }
 const groupFx = (m, f) => m.terms.reduce((s, t) => s + (GROUP[t] ? m.ce[t][f[t]] || 0 : 0), 0);
-// group effects (category, family) are shrunk residual means, fitted in turn after the line
+// group effects (category, family): shrunk residual means, fitted after the line
 function fitValue(data, terms) {
   const X = data.map((f) => design(f, terms)), y = data.map((f) => Math.log(f.mcap) - off(terms, f)), beta = huber(X, y);
   let res = y.map((v, i) => v - dot(beta, X[i])); const ce = {};
@@ -133,7 +129,7 @@ function selectTerms(comps) {
   return { terms, table, loo, wf };
 }
 
-// ---- token odds: logistic on the peers' own record, each term earning its place on two tests ----
+// ---- token odds: logistic on peers' record, each term tested twice ----
 const OTERMS = [
   { key: 'age', label: '+ years listed (no-token clock)' },
   { key: 'x', label: '+ size, ln TVL' },
@@ -165,7 +161,7 @@ function auc(p, y) {
   const neg = y.length - pos; return pos && neg ? (r - (pos * (pos + 1)) / 2) / (pos * neg) : 0.5;
 }
 const brierOf = (p, y) => p.reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / y.length;
-// test 1: 5-fold (seeded folds); test 2: walk-forward, fit on peers listed earlier, score the next 10%
+// test 1: seeded 5-fold; test 2: walk-forward (fit earlier peers, score the next 10%)
 function cvOdds(data, terms) {
   const R = rng(SEED + 1), fold = data.map(() => Math.floor(R() * 5)), p = [], y = [], bp = [];
   for (let k = 0; k < 5; k++) {
@@ -225,7 +221,7 @@ function farmPlan(r, o) {
   const weekly = { vault: 'Hold the ' + n + ' position; once a week open its points page and log the balance (' + weeks + ' checks, no tx).', lend: 'Once a month re-check the ' + n + ' health factor and top up if it falls under 1.6 (' + wk.tx + ' tx).', trade: 'One $200 trade a week on ' + n + ' so the wallet stays active (' + weeks + ' tx, ~0.3% fee each).', stake: 'Hold the ' + n + ' receipt; once a week confirm points accrue (' + weeks + ' checks, no tx).', chain: 'Once a week one small native action on ' + n + ' (' + weeks + ' checks).' }[fam];
   const yld = YIELD[fam], rate = Math.max(0, TBILL - yld) * (o.days / 365), txs = 1 + act[1] + wk.tx + 2, gasCost = txs * gas + wk.fee;
   const minutes = 10 + 5 + act[2] + weeks * wk.min + 5 + 10;
-  // everything below is a function of the deposit c, so the break-even deposits are solved, not guessed
+  // a function of the deposit c, so break-even deposits are solved, not guessed
   const dropAt = (c) => r.implied * o.share * (r.tvl > 0 ? c / (r.tvl + c) : 0), netAt = (c) => dropAt(c) - gasCost - c * rate - 1;
   const drop = dropAt(o.cap), carry = o.cap * rate, cost = gasCost + carry + 1, net = drop - cost, nph = net / (minutes / 60);
   const verdict = net > 0 && nph >= HURDLE ? 'Farm' : net > 0 ? 'Thin' : 'Skip';
@@ -275,11 +271,11 @@ function build(snap, opt) {
   const lanes = {}; for (const f of F) lanes[f.lane] = (lanes[f.lane] || 0) + 1;
   return { asOf: snap.as_of, floor: snap.floor_usd, rows, F, ev, lanes, m, om, watch: rows.filter((r) => r.watch).length, nWatch: snap.watchlist.length };
 }
-// the seal: FNV-1a over "slug:value|" for every row in rank order, plus the implied total
+// seal: FNV-1a over "slug:value|" in rank order, plus the implied total
 function seal(rows) {
   let h = 0x811c9dc5, total = 0;
   for (const r of rows) { total += r.implied; const s = r.slug + ':' + r.implied + '|'; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } }
   return { fp: h.toString(16).padStart(8, '0'), total, n: rows.length };
 }
-return { build, seal, farmPlan, stepText, features, fitValue, predict, oddsOf, family, usd, DEFAULTS, TERMS, OTERMS, GAS, TBILL, YIELD, HURDLE };
+return { build, seal, farmPlan, stepText, features, fitValue, predict, looRes, oddsOf, family, usd, DEFAULTS, TERMS, OTERMS, GAS, TBILL, YIELD, HURDLE };
 });
